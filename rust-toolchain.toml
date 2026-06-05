@@ -1,0 +1,4 @@
+[toolchain]
+# MSVC Build Tools absents sur cette machine : on utilise le toolchain GNU
+# (linker MinGW/lld autonome, ne depend pas de Visual Studio).
+channel = "stable-x86_64-pc-windows-gnu"
