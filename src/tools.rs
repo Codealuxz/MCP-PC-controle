@@ -60,18 +60,18 @@ pub fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     arg_str(args, key).ok_or_else(|| format!("parametre requis manquant ou invalide: '{key}' (chaine)"))
 }
 
-/// Outils qui declenchent un flash de l'overlay (actions de controle).
-const ACTION_TOOLS: &[&str] = &[
-    "move_mouse", "move_mouse_relative", "click", "double_click", "triple_click", "mouse_down",
-    "mouse_up", "drag_and_drop", "scroll", "type_text", "key_press", "key_combo", "key_down",
-    "key_up",
-];
-
 /// Dispatch d'un appel d'outil. Convertit toute erreur en String pour le result MCP.
 pub fn call(name: &str, args: &Value, ctx: &mut Context) -> Result<Vec<Value>, String> {
-    if ACTION_TOOLS.contains(&name) {
-        ctx.pulse();
+    // Controle suspendu par l'utilisateur (bouton Stopper de l'overlay) : on refuse
+    // tout appel pendant la suspension, sans signaler d'activite a l'overlay.
+    if crate::overlay::control_blocked() {
+        return Err(format!(
+            "controle suspendu par l'utilisateur via le bouton Stopper — reessaie dans {} s",
+            crate::overlay::block_remaining_secs()
+        ));
     }
+    // Tout appel d'outil signale l'activite de l'IA : l'overlay s'allume.
+    ctx.pulse();
     let result: mcp::ToolResult = (|| match name {
         // Souris
         "get_cursor_position" => mouse::get_cursor_position(ctx.enigo()?),

@@ -1,8 +1,0 @@
-# MSVC Build Tools absents : on compile avec le toolchain Rust GNU + un MinGW-w64
-# portable (variante msvcrt, compatible avec la std GNU de Rust) installe dans
-# C:\Users\codea\mingw64. On pointe explicitement le linker et dlltool dessus.
-# Le dossier C:\Users\codea\mingw64\bin DOIT etre dans le PATH au moment du build
-# (dlltool y trouve l'assembleur `as.exe`). Voir build.ps1.
-[target.x86_64-pc-windows-gnu]
-linker = "C:/Users/codea/mingw64/bin/gcc.exe"
-rustflags = ["-Cdlltool=C:/Users/codea/mingw64/bin/dlltool.exe"]
