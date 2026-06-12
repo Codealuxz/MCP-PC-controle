@@ -1,8 +1,5 @@
-//! pc-control-mcp — serveur MCP (stdio) donnant a un agent IA le controle complet
-//! du PC : souris, clavier, capture d'ecran, presse-papiers, commandes Windows.
-//!
-//! Transport : JSON-RPC 2.0, un message JSON par ligne sur stdin/stdout.
-//! IMPORTANT : stdout est reserve au protocole. Tous les logs vont sur stderr.
+// stdout est reserve au protocole MCP (JSON-RPC 2.0, un message par ligne) :
+// tous les logs vont sur stderr.
 
 mod clients;
 mod keyboard;
@@ -17,15 +14,11 @@ mod ui;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 
-/// Log sur stderr uniquement (stdout est reserve au protocole MCP).
 pub fn log(msg: &str) {
     eprintln!("[pc-control-mcp] {msg}");
 }
 
 fn main() {
-    // Routage par argument :
-    //   (aucun) / ui  -> interface de configuration (lance par un humain)
-    //   serve         -> serveur MCP stdio (lance par le client IA)
     let arg = std::env::args().nth(1).unwrap_or_default();
     match arg.as_str() {
         "serve" | "server" | "mcp" | "stdio" => run_server(),
@@ -60,7 +53,6 @@ fn run_server() {
         mcp::PROTOCOL_VERSION
     ));
 
-    // Overlay visuel "l'IA controle le PC" (halo + couronne curseur).
     let overlay = overlay::spawn();
     if overlay.is_some() {
         log("overlay visuel actif (PC_CONTROL_OVERLAY=0 pour desactiver)");
@@ -78,8 +70,6 @@ fn run_server() {
                 break;
             }
         };
-        // On retire un eventuel BOM UTF-8 en tete (certains clients/shells en
-        // ajoutent un en debut de flux) avant de parser.
         let line = line.trim_start_matches('\u{feff}').trim();
         if line.is_empty() {
             continue;
@@ -105,8 +95,6 @@ fn run_server() {
     log("arret du serveur");
 }
 
-/// Route un message JSON-RPC. Retourne Some(reponse) pour une requete,
-/// None pour une notification (pas de reponse attendue).
 fn handle(msg: &Value, ctx: &mut tools::Context) -> Option<Value> {
     let method = msg.get("method").and_then(Value::as_str)?;
     let id = msg.get("id").cloned();
@@ -114,8 +102,6 @@ fn handle(msg: &Value, ctx: &mut tools::Context) -> Option<Value> {
     match method {
         "initialize" => {
             let id = id?;
-            // On renvoie la version de protocole demandee par le client si presente
-            // (compatibilite maximale avec Claude Code, Codex, Gemini CLI, OpenCode).
             let requested = msg
                 .get("params")
                 .and_then(|p| p.get("protocolVersion"))
@@ -131,7 +117,6 @@ fn handle(msg: &Value, ctx: &mut tools::Context) -> Option<Value> {
             Some(mcp::rpc_result(&id, result))
         }
 
-        // Notifications : pas de reponse.
         "notifications/initialized" | "initialized" | "notifications/cancelled" => None,
 
         "ping" => {
@@ -162,8 +147,6 @@ fn handle(msg: &Value, ctx: &mut tools::Context) -> Option<Value> {
         }
 
         other => {
-            // Requete (avec id) vers une methode inconnue : erreur JSON-RPC.
-            // Notification inconnue : on ignore.
             id.map(|id| mcp::rpc_error(&id, -32601, &format!("methode inconnue: {other}")))
         }
     }

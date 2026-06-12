@@ -1,5 +1,3 @@
-//! Operations clavier via enigo : frappe de texte, touches, combinaisons.
-
 use crate::mcp::{self, ToolResult};
 use crate::tools::{arg_i64, arg_str, req_str};
 use enigo::{Direction, Enigo, Key, Keyboard};
@@ -7,8 +5,6 @@ use serde_json::Value;
 use std::thread::sleep;
 use std::time::Duration;
 
-/// Convertit un nom de touche en `enigo::Key`. Un nom d'un seul caractere
-/// devient `Key::Unicode(c)`. Insensible a la casse pour les noms speciaux.
 pub fn parse_key(name: &str) -> Result<Key, String> {
     let raw = name.trim();
     let lower = raw.to_lowercase();
@@ -54,7 +50,6 @@ pub fn parse_key(name: &str) -> Result<Key, String> {
         "f19" => Key::F19,
         "f20" => Key::F20,
         _ => {
-            // Un seul caractere Unicode -> touche correspondante (on garde la casse d'origine).
             let mut chars = raw.chars();
             match (chars.next(), chars.next()) {
                 (Some(c), None) => Key::Unicode(c),
@@ -72,7 +67,6 @@ pub fn type_text(enigo: &mut Enigo, args: &Value) -> ToolResult {
     if delay == 0 {
         enigo.text(text)?;
     } else {
-        // Frappe caractere par caractere avec un delai (apparence plus humaine).
         for c in text.chars() {
             enigo.text(&c.to_string())?;
             sleep(Duration::from_millis(delay));
@@ -103,7 +97,6 @@ pub fn key_up(enigo: &mut Enigo, args: &Value) -> ToolResult {
 }
 
 pub fn key_combo(enigo: &mut Enigo, args: &Value) -> ToolResult {
-    // Source du combo : champ "combo" (ex "ctrl+shift+s") ou tableau "keys".
     let combo: String = if let Some(s) = arg_str(args, "combo") {
         s.to_string()
     } else if let Some(arr) = args.get("keys").and_then(Value::as_array) {
@@ -126,8 +119,6 @@ pub fn key_combo(enigo: &mut Enigo, args: &Value) -> ToolResult {
 
     let (last, mods) = parts.split_last().expect("parts non vide");
 
-    // Presser les modificateurs dans l'ordre, cliquer la touche finale,
-    // relacher les modificateurs en sens inverse.
     for m in mods {
         enigo.key(parse_key(m)?, Direction::Press)?;
     }

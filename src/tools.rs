@@ -1,11 +1,7 @@
-//! Registre des outils MCP : definitions (tools/list) et dispatch (tools/call).
-//! Detient le contexte partage (instance Enigo creee a la demande).
-
 use crate::{keyboard, mcp, mouse, screen, system};
 use enigo::{Enigo, Settings};
 use serde_json::{json, Value};
 
-/// Etat partage entre les appels d'outils.
 pub struct Context {
     enigo: Option<Enigo>,
     overlay: Option<crate::overlay::OverlayHandle>,
@@ -16,15 +12,12 @@ impl Context {
         Context { enigo: None, overlay }
     }
 
-    /// Declenche un flash de l'overlay (overlay actif uniquement).
     pub fn pulse(&self) {
         if let Some(o) = &self.overlay {
             o.pulse();
         }
     }
 
-    /// Cree l'instance Enigo a la premiere utilisation (souris/clavier).
-    /// Si l'init echoue, seuls les outils d'entree sont impactes, pas le serveur.
     pub fn enigo(&mut self) -> Result<&mut Enigo, String> {
         if self.enigo.is_none() {
             let e = Enigo::new(&Settings::default())
@@ -35,8 +28,6 @@ impl Context {
     }
 }
 
-// --- Helpers d'extraction d'arguments (utilises par tous les modules) ---
-
 pub fn arg_i64(args: &Value, key: &str) -> Option<i64> {
     args.get(key).and_then(Value::as_i64)
 }
@@ -46,10 +37,6 @@ pub fn arg_u64(args: &Value, key: &str) -> Option<u64> {
 pub fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
 }
-pub fn arg_bool(args: &Value, key: &str) -> Option<bool> {
-    args.get(key).and_then(Value::as_bool)
-}
-
 pub fn req_i64(args: &Value, key: &str) -> Result<i64, String> {
     arg_i64(args, key).ok_or_else(|| format!("parametre requis manquant ou invalide: '{key}' (entier)"))
 }
@@ -60,20 +47,15 @@ pub fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     arg_str(args, key).ok_or_else(|| format!("parametre requis manquant ou invalide: '{key}' (chaine)"))
 }
 
-/// Dispatch d'un appel d'outil. Convertit toute erreur en String pour le result MCP.
 pub fn call(name: &str, args: &Value, ctx: &mut Context) -> Result<Vec<Value>, String> {
-    // Controle suspendu par l'utilisateur (bouton Stopper de l'overlay) : on refuse
-    // tout appel pendant la suspension, sans signaler d'activite a l'overlay.
     if crate::overlay::control_blocked() {
         return Err(format!(
             "controle suspendu par l'utilisateur via le bouton Stopper — reessaie dans {} s",
             crate::overlay::block_remaining_secs()
         ));
     }
-    // Tout appel d'outil signale l'activite de l'IA : l'overlay s'allume.
     ctx.pulse();
     let result: mcp::ToolResult = (|| match name {
-        // Souris
         "get_cursor_position" => mouse::get_cursor_position(ctx.enigo()?),
         "move_mouse" => mouse::move_mouse(ctx.enigo()?, args),
         "move_mouse_relative" => mouse::move_mouse_relative(ctx.enigo()?, args),
@@ -85,21 +67,18 @@ pub fn call(name: &str, args: &Value, ctx: &mut Context) -> Result<Vec<Value>, S
         "drag_and_drop" => mouse::drag_and_drop(ctx.enigo()?, args),
         "scroll" => mouse::scroll(ctx.enigo()?, args),
 
-        // Clavier
         "type_text" => keyboard::type_text(ctx.enigo()?, args),
         "key_press" => keyboard::key_press(ctx.enigo()?, args),
         "key_combo" => keyboard::key_combo(ctx.enigo()?, args),
         "key_down" => keyboard::key_down(ctx.enigo()?, args),
         "key_up" => keyboard::key_up(ctx.enigo()?, args),
 
-        // Ecran
         "screenshot" => screen::screenshot(args),
         "screenshot_region" => screen::screenshot_region(args),
         "get_screen_size" => screen::get_screen_size(),
         "list_monitors" => screen::list_monitors(),
         "get_pixel_color" => screen::get_pixel_color(args),
 
-        // Systeme
         "run_command" => system::run_command(args),
         "get_clipboard" => system::get_clipboard(),
         "set_clipboard" => system::set_clipboard(args),
@@ -112,7 +91,6 @@ pub fn call(name: &str, args: &Value, ctx: &mut Context) -> Result<Vec<Value>, S
     result.map_err(|e| e.to_string())
 }
 
-/// Schema JSON d'un objet sans aucun parametre.
 fn no_params() -> Value {
     json!({ "type": "object", "properties": {}, "additionalProperties": false })
 }
@@ -121,15 +99,12 @@ fn tool(name: &str, description: &str, input_schema: Value) -> Value {
     json!({ "name": name, "description": description, "inputSchema": input_schema })
 }
 
-/// Enumeration possible des boutons souris (reutilisee dans plusieurs schemas).
 fn button_prop() -> Value {
     json!({ "type": "string", "enum": ["left", "right", "middle"], "default": "left", "description": "Bouton de la souris" })
 }
 
-/// Definitions exposees via tools/list.
 pub fn list() -> Vec<Value> {
     vec![
-        // ----- Souris -----
         tool(
             "get_cursor_position",
             "Retourne la position actuelle du curseur en pixels ecran (coordonnees globales).",
@@ -249,7 +224,6 @@ pub fn list() -> Vec<Value> {
                 "additionalProperties": false
             }),
         ),
-        // ----- Clavier -----
         tool(
             "type_text",
             "Tape une chaine de texte Unicode (gere accents et symboles).",
@@ -265,7 +239,7 @@ pub fn list() -> Vec<Value> {
         ),
         tool(
             "key_press",
-            "Appuie puis relache une touche. Noms: enter, esc, tab, space, backspace, delete, up, down, left, right, home, end, pageup, pagedown, f1..f24, ctrl, alt, shift, win, ou un caractere (ex 'a').",
+            "Appuie puis relache une touche. Noms: enter, esc, tab, space, backspace, delete, up, down, left, right, home, end, pageup, pagedown, f1..f20, ctrl, alt, shift, win, ou un caractere (ex 'a').",
             json!({
                 "type": "object",
                 "properties": { "key": { "type": "string", "description": "Nom de la touche" } },
@@ -305,7 +279,6 @@ pub fn list() -> Vec<Value> {
                 "additionalProperties": false
             }),
         ),
-        // ----- Ecran -----
         tool(
             "screenshot",
             "Capture un moniteur entier et retourne l'image (PNG ou JPEG) en base64.",
@@ -357,7 +330,6 @@ pub fn list() -> Vec<Value> {
                 "additionalProperties": false
             }),
         ),
-        // ----- Systeme -----
         tool(
             "run_command",
             "Execute une commande shell Windows et retourne stdout, stderr et le code de sortie.",
@@ -394,7 +366,6 @@ pub fn list() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "visible_only": { "type": "boolean", "default": true },
                     "title_contains": { "type": "string", "description": "Filtre optionnel sur le titre (sous-chaine, insensible a la casse)" }
                 },
                 "additionalProperties": false

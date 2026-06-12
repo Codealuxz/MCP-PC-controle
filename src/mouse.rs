@@ -1,5 +1,3 @@
-//! Operations souris via enigo : position, deplacement, clics, drag & drop, scroll.
-
 use crate::mcp::{self, ToolResult};
 use crate::tools::{arg_i64, arg_str, req_i64};
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Mouse};
@@ -15,7 +13,6 @@ fn parse_button(args: &Value) -> Button {
     }
 }
 
-/// Mouvement smooth desactivable via PC_CONTROL_SMOOTH=0.
 fn smooth_enabled() -> bool {
     !matches!(
         std::env::var("PC_CONTROL_SMOOTH").ok().as_deref(),
@@ -23,8 +20,6 @@ fn smooth_enabled() -> bool {
     )
 }
 
-/// Deplace le curseur en douceur (interpolation + easing) de sa position
-/// actuelle vers (x, y) : mouvement "humain" et lisible a l'ecran.
 pub fn smooth_move_to(enigo: &mut Enigo, x: i32, y: i32) -> Result<(), Box<dyn std::error::Error>> {
     let (sx, sy) = enigo.location().unwrap_or((x, y));
     let dx = (x - sx) as f32;
@@ -34,21 +29,19 @@ pub fn smooth_move_to(enigo: &mut Enigo, x: i32, y: i32) -> Result<(), Box<dyn s
         enigo.move_mouse(x, y, Coordinate::Abs)?;
         return Ok(());
     }
-    // Pas proportionnels a la distance, bornes pour rester fluide sans trainer.
     let steps = ((dist / 12.0).round() as i32).clamp(6, 40);
     for i in 1..=steps {
         let t = i as f32 / steps as f32;
-        let e = t * t * (3.0 - 2.0 * t); // smoothstep (ease-in-out)
+        let e = t * t * (3.0 - 2.0 * t);
         let cx = sx + (dx * e).round() as i32;
         let cy = sy + (dy * e).round() as i32;
         enigo.move_mouse(cx, cy, Coordinate::Abs)?;
         sleep(Duration::from_millis(7));
     }
-    enigo.move_mouse(x, y, Coordinate::Abs)?; // position finale exacte
+    enigo.move_mouse(x, y, Coordinate::Abs)?;
     Ok(())
 }
 
-/// Deplace vers (x, y) : smooth par defaut, instantane si desactive.
 pub fn move_to(enigo: &mut Enigo, x: i32, y: i32) -> Result<(), Box<dyn std::error::Error>> {
     if smooth_enabled() {
         smooth_move_to(enigo, x, y)
@@ -58,7 +51,6 @@ pub fn move_to(enigo: &mut Enigo, x: i32, y: i32) -> Result<(), Box<dyn std::err
     }
 }
 
-/// Deplace le curseur (smooth) si x ET y sont presents dans les arguments.
 fn move_if_xy(enigo: &mut Enigo, args: &Value) -> Result<(), Box<dyn std::error::Error>> {
     if let (Some(x), Some(y)) = (arg_i64(args, "x"), arg_i64(args, "y")) {
         move_to(enigo, x as i32, y as i32)?;
@@ -94,7 +86,6 @@ pub fn click(enigo: &mut Enigo, args: &Value) -> ToolResult {
     Ok(vec![mcp::text(format!("clic {button:?}"))])
 }
 
-/// Double/triple clic : enchaine `count` clics rapproches.
 pub fn multi_click(enigo: &mut Enigo, args: &Value, count: u32) -> ToolResult {
     move_if_xy(enigo, args)?;
     let button = parse_button(args);
@@ -125,7 +116,6 @@ pub fn drag_and_drop(enigo: &mut Enigo, args: &Value) -> ToolResult {
     let button = parse_button(args);
     let duration_ms = arg_i64(args, "duration_ms").unwrap_or(300).max(0) as u64;
 
-    // 1. point de depart, 2. presser, 3. deplacer en interpolant, 4. relacher.
     enigo.move_mouse(from_x, from_y, Coordinate::Abs)?;
     sleep(Duration::from_millis(60));
     enigo.button(button, Direction::Press)?;

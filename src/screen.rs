@@ -1,5 +1,3 @@
-//! Capture d'ecran et inspection via xcap : screenshot, region, taille, moniteurs, pixel.
-
 use crate::mcp::{self, ToolResult};
 use crate::tools::{arg_str, arg_u64, req_i64, req_u64};
 use base64::engine::general_purpose::STANDARD;
@@ -9,11 +7,9 @@ use std::io::Cursor;
 use xcap::image::{ImageFormat, RgbaImage};
 use xcap::Monitor;
 
-/// Encode un RgbaImage en PNG ou JPEG, retourne (base64, mimeType).
 fn encode(img: &RgbaImage, format: &str) -> Result<(String, &'static str), Box<dyn std::error::Error>> {
     let mut buf: Vec<u8> = Vec::new();
     if format == "jpeg" {
-        // Le JPEG ne supporte pas l'alpha : on convertit en RGB8.
         let rgb = xcap::image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
         rgb.write_to(&mut Cursor::new(&mut buf), ImageFormat::Jpeg)?;
         Ok((STANDARD.encode(&buf), "image/jpeg"))
@@ -23,14 +19,16 @@ fn encode(img: &RgbaImage, format: &str) -> Result<(String, &'static str), Box<d
     }
 }
 
-/// Retourne le moniteur principal (ou le premier disponible).
 fn primary_monitor() -> Result<Monitor, Box<dyn std::error::Error>> {
-    let monitors = Monitor::all()?;
-    monitors
-        .into_iter()
-        .find(|m| m.is_primary().unwrap_or(false))
-        .or_else(|| Monitor::all().ok().and_then(|mut v| v.drain(..).next()))
-        .ok_or_else(|| "aucun moniteur detecte".into())
+    let mut monitors = Monitor::all()?;
+    if monitors.is_empty() {
+        return Err("aucun moniteur detecte".into());
+    }
+    let idx = monitors
+        .iter()
+        .position(|m| m.is_primary().unwrap_or(false))
+        .unwrap_or(0);
+    Ok(monitors.swap_remove(idx))
 }
 
 pub fn screenshot(args: &Value) -> ToolResult {
@@ -62,8 +60,6 @@ pub fn screenshot_region(args: &Value) -> ToolResult {
     let height = req_u64(args, "height")? as u32;
     let format = arg_str(args, "format").unwrap_or("png");
 
-    // Trouver le moniteur sous le point (coordonnees ecran globales),
-    // puis convertir en coordonnees relatives a ce moniteur.
     let monitor = Monitor::from_point(x as i32, y as i32)?;
     let mx = monitor.x()? as i64;
     let my = monitor.y()? as i64;

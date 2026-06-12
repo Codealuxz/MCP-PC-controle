@@ -1,22 +1,14 @@
-//! Detection et configuration des clients IA (Claude Code, Codex, Gemini, OpenCode).
-//! Permet de savoir si le serveur MCP est enregistre et de l'ajouter/retirer
-//! dans le fichier de config de chaque client, sans jamais ecraser de donnees.
-
 use serde_json::{json, Value};
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 
-/// Cle d'enregistrement du serveur dans les configs.
 const SERVER_KEY: &str = "pc-control-mcp";
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
-    /// JSON avec cle "mcpServers" (Claude Code, Gemini CLI).
     McpServersJson,
-    /// JSON avec cle "mcp" et entree { type:"local", command:[...] } (OpenCode).
     OpencodeJson,
-    /// TOML avec table [mcp_servers.<nom>] (Codex CLI).
     CodexToml,
 }
 
@@ -39,7 +31,6 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string()))
 }
 
-/// Chemin absolu de l'executable courant, reference dans les configs.
 pub fn exe_path() -> String {
     std::env::current_exe()
         .map(|p| p.display().to_string())
@@ -87,7 +78,6 @@ fn json_key(kind: Kind) -> &'static str {
     }
 }
 
-/// Entree JSON du serveur selon le client.
 fn json_entry(kind: Kind, exe: &str) -> Value {
     match kind {
         Kind::OpencodeJson => json!({
@@ -95,7 +85,6 @@ fn json_entry(kind: Kind, exe: &str) -> Value {
             "command": [exe, "serve"],
             "enabled": true
         }),
-        // Claude Code / Gemini : stdio command + args
         _ => json!({
             "type": "stdio",
             "command": exe,
@@ -129,7 +118,6 @@ fn is_registered(c: &Client) -> Result<bool, Box<dyn Error>> {
     }
 }
 
-/// Sauvegarde une copie .bak avant toute modification d'un fichier existant.
 fn backup(path: &PathBuf) {
     if path.exists() {
         let bak = path.with_extension(format!(
@@ -192,8 +180,8 @@ pub fn remove(c: &Client) -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// Lit un JSON existant SANS jamais detruire son contenu : si le fichier existe
-/// mais est illisible, on remonte une erreur plutot que d'ecraser.
+// Si le fichier existe mais est illisible, on remonte une erreur plutot que
+// d'ecraser la config existante.
 fn read_json_safe(c: &Client) -> Result<Value, Box<dyn Error>> {
     if !c.path.exists() {
         return Ok(json!({}));
@@ -212,7 +200,6 @@ fn read_json_safe(c: &Client) -> Result<Value, Box<dyn Error>> {
 
 fn add_toml(c: &Client, exe: &str) -> Result<(), Box<dyn Error>> {
     let header = format!("[mcp_servers.{SERVER_KEY}]");
-    // Chaine TOML litterale (guillemets simples) : pas d'echappement des backslashes.
     let block = format!("\n{header}\ncommand = '{exe}'\nargs = [\"serve\"]\n");
 
     let mut text = if c.path.exists() {
@@ -232,7 +219,6 @@ fn add_toml(c: &Client, exe: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Retire un bloc de table TOML (du header jusqu'a la prochaine table ou EOF).
 fn strip_toml_block(text: &str, header: &str) -> String {
     let mut out = String::new();
     let mut skipping = false;
@@ -244,9 +230,9 @@ fn strip_toml_block(text: &str, header: &str) -> String {
         }
         if skipping {
             if t.starts_with('[') {
-                skipping = false; // nouvelle table : on la conserve
+                skipping = false;
             } else {
-                continue; // toujours dans le bloc a retirer
+                continue;
             }
         }
         out.push_str(line);

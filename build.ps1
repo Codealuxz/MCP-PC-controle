@@ -1,7 +1,3 @@
-# Compile pc-control-mcp. Detecte automatiquement le toolchain :
-#   - MinGW-w64 portable present dans %USERPROFILE%\mingw64 -> toolchain GNU
-#   - sinon -> toolchain MSVC (Build Tools requis)
-# Usage : .\build.ps1   (build release)   |   .\build.ps1 debug
 param([string]$mode = "release")
 
 $ErrorActionPreference = "Stop"
@@ -19,7 +15,6 @@ if (Test-Path "$mingw\gcc.exe") {
     Write-Host "Toolchain : MSVC"
 }
 
-# cargo ecrit sa progression sur stderr : ne pas la traiter comme une erreur.
 $ErrorActionPreference = "Continue"
 if ($mode -eq "debug") { cargo +$toolchain build } else { cargo +$toolchain build --release }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -1,7 +1,5 @@
-//! Operations systeme : execution de commandes Windows, presse-papiers, fenetres.
-
 use crate::mcp::{self, ToolResult};
-use crate::tools::{arg_bool, arg_i64, arg_str, req_str};
+use crate::tools::{arg_i64, arg_str, req_str};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -16,8 +14,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow,
     SW_RESTORE,
 };
-
-// --- Execution de commandes ---
 
 pub fn run_command(args: &Value) -> ToolResult {
     let command = req_str(args, "command")?;
@@ -41,7 +37,6 @@ pub fn run_command(args: &Value) -> ToolResult {
         .stderr(Stdio::piped());
 
     let mut child = cmd.spawn()?;
-    // Lire stdout/stderr dans des threads dedies pour eviter tout blocage de buffer.
     let mut out_pipe = child.stdout.take().expect("stdout pipe");
     let mut err_pipe = child.stderr.take().expect("stderr pipe");
     let out_handle = thread::spawn(move || {
@@ -86,8 +81,6 @@ pub fn run_command(args: &Value) -> ToolResult {
     )])
 }
 
-// --- Presse-papiers ---
-
 pub fn get_clipboard() -> ToolResult {
     let mut cb = arboard::Clipboard::new()?;
     let text = cb.get_text().unwrap_or_default();
@@ -100,8 +93,6 @@ pub fn set_clipboard(args: &Value) -> ToolResult {
     cb.set_text(text.to_string())?;
     Ok(vec![mcp::text("presse-papiers mis a jour")])
 }
-
-// --- Gestion des fenetres (Win32) ---
 
 struct WinInfo {
     hwnd: i64,
@@ -156,7 +147,6 @@ fn enumerate() -> Result<Vec<WinInfo>, Box<dyn std::error::Error>> {
 }
 
 pub fn list_windows(args: &Value) -> ToolResult {
-    let _visible_only = arg_bool(args, "visible_only").unwrap_or(true); // l'enum ne garde deja que les visibles titres
     let filter = arg_str(args, "title_contains").map(|s| s.to_lowercase());
 
     let wins = enumerate()?;

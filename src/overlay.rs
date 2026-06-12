@@ -1,15 +1,3 @@
-//! Overlay visuel "l'IA controle le PC", style Claude in Chrome : bordure orange
-//! nette sur le perimetre de l'ecran, curseur virtuel (disque orange + spark) qui
-//! suit la souris, et pill de statut en haut ("L'IA controle ce PC" + Stopper).
-//! N'apparait qu'apres un appel MCP et s'efface HOLD_SECS apres le dernier.
-//!
-//! Trois fenetres layered (per-pixel alpha) : bordure et curseur click-through,
-//! pill cliquable (les pixels alpha=0 laissent passer les clics). Topmost, sans
-//! vol de focus. Option PC_CONTROL_OVERLAY_HIDE=1 pour les exclure des captures
-//! (WDA_EXCLUDEFROMCAPTURE) ; DESACTIVE par defaut car sur un PC streame (Shadow)
-//! ou capture (OBS, Discord, Teams) cette protection est vue comme du DRM et
-//! masque l'overlay du flux. Tout vit dans un thread dedie (HWND/HDC non Send).
-
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -37,19 +25,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
-/// Handle leger pour signaler une action (pulse) depuis le thread principal.
 pub struct OverlayHandle {
     action: Arc<AtomicU64>,
 }
 
 impl OverlayHandle {
-    /// Declenche un flash de l'overlay (a appeler quand l'IA effectue une action).
     pub fn pulse(&self) {
         self.action.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-/// Lance l'overlay sur un thread dedie. Retourne None si desactive (PC_CONTROL_OVERLAY=0).
 pub fn spawn() -> Option<OverlayHandle> {
     if matches!(
         std::env::var("PC_CONTROL_OVERLAY").ok().as_deref(),
@@ -66,22 +51,19 @@ pub fn spawn() -> Option<OverlayHandle> {
     Some(OverlayHandle { action })
 }
 
-const CURSOR_W: i32 = 140; // fenetre du curseur virtuel (centree sur la souris)
-const ORANGE: (u8, u8, u8) = (217, 119, 87); // orange Claude #D97757
-const HOLD_SECS: f32 = 10.0; // duree d'affichage apres le dernier appel MCP
-const BLOCK_SECS: u64 = 30; // duree de suspension du controle au clic sur Stopper
+const CURSOR_W: i32 = 140;
+const ORANGE: (u8, u8, u8) = (217, 119, 87);
+const HOLD_SECS: f32 = 10.0;
+const BLOCK_SECS: u64 = 30;
 
-// Pill de statut (fond sombre chaud, texte creme, accents Claude).
 const PILL_BG: (u8, u8, u8) = (33, 31, 28);
 const PILL_TEXT: (u8, u8, u8) = (244, 242, 236);
 const PILL_SEP: (u8, u8, u8) = (74, 70, 63);
-const PILL_STOP: (u8, u8, u8) = (255, 148, 134); // "Stopper"
-const PILL_RESUME: (u8, u8, u8) = (143, 217, 168); // "Reprendre"
+const PILL_STOP: (u8, u8, u8) = (255, 148, 134);
+const PILL_RESUME: (u8, u8, u8) = (143, 217, 168);
 const PILL_DOT_PAUSED: (u8, u8, u8) = (138, 134, 128);
 
-/// Instant (ms UNIX) jusqu'auquel tout appel MCP est suspendu (bouton Stopper).
 static BLOCK_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
-/// Abscisse (px fenetre pill) a partir de laquelle un clic = zone Stopper.
 static STOP_ZONE_LEFT: AtomicI32 = AtomicI32::new(i32::MAX);
 
 fn now_ms() -> u64 {
@@ -91,17 +73,14 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Suspend tout appel MCP pendant BLOCK_SECS secondes.
 fn block_control() {
     BLOCK_UNTIL_MS.store(now_ms() + BLOCK_SECS * 1000, Ordering::Relaxed);
 }
 
-/// True si l'utilisateur a suspendu le controle (lu depuis tools::call).
 pub fn control_blocked() -> bool {
     now_ms() < BLOCK_UNTIL_MS.load(Ordering::Relaxed)
 }
 
-/// Secondes de suspension restantes (0 si le controle est actif).
 pub fn block_remaining_secs() -> u64 {
     let until = BLOCK_UNTIL_MS.load(Ordering::Relaxed);
     let now = now_ms();
@@ -112,7 +91,6 @@ pub fn block_remaining_secs() -> u64 {
     }
 }
 
-/// Surface DIB 32bpp top-down + ressources GDI associees.
 struct Dib {
     mem_dc: HDC,
     bits: *mut u32,
@@ -129,7 +107,6 @@ fn argb_premul(r: u8, g: u8, b: u8, a: u8) -> u32 {
     (a16 << 24) | (pr << 16) | (pg << 8) | pb
 }
 
-/// Composition "source over" en alpha premultiplie.
 #[inline]
 fn over_premul(dst: u32, src: u32) -> u32 {
     let sa = src >> 24;
@@ -145,7 +122,6 @@ fn over_premul(dst: u32, src: u32) -> u32 {
     (blend(24) << 24) | (blend(16) << 16) | (blend(8) << 8) | blend(0)
 }
 
-/// (r,g,b) -> COLORREF GDI (0x00BBGGRR).
 #[inline]
 fn colorref(c: (u8, u8, u8)) -> COLORREF {
     COLORREF((c.0 as u32) | ((c.1 as u32) << 8) | ((c.2 as u32) << 16))
@@ -155,8 +131,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
-/// Fenetre de la pill : un clic sur la zone "Stopper" suspend le controle
-/// BLOCK_SECS secondes ; un clic pendant la suspension le reprend immediatement.
 unsafe extern "system" fn pill_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
@@ -176,11 +150,8 @@ unsafe extern "system" fn pill_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
 }
 
-/// Applique (ou non) l'exclusion des captures d'ecran. DESACTIVE par defaut :
-/// sur un PC streame (Shadow) ou capture (OBS, Discord, Teams),
-/// WDA_EXCLUDEFROMCAPTURE est interprete comme une protection DRM -> fausse
-/// alerte "contenu protege" et overlay masque du flux. Opt-in via
-/// PC_CONTROL_OVERLAY_HIDE=1 sur un PC physique.
+// WDA_EXCLUDEFROMCAPTURE est vu comme du DRM sur un PC streame (Shadow) ou
+// capture (OBS, Discord) : opt-in uniquement via PC_CONTROL_OVERLAY_HIDE=1.
 unsafe fn apply_capture_hide(hwnd: HWND) {
     if matches!(
         std::env::var("PC_CONTROL_OVERLAY_HIDE").ok().as_deref(),
@@ -198,7 +169,6 @@ unsafe fn create_window(x: i32, y: i32, w_px: i32, h_px: i32) -> Option<HWND> {
         let hinstance: HINSTANCE = hmodule.into();
         let class_name = w!("PcControlOverlayClass");
 
-        // Enregistrer la classe une seule fois (le 2e appel echoue sans danger).
         let wc = WNDCLASSEXW {
             cbSize: core::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
@@ -229,9 +199,6 @@ unsafe fn create_window(x: i32, y: i32, w_px: i32, h_px: i32) -> Option<HWND> {
     }
 }
 
-/// Cree la fenetre de la pill : layered (per-pixel alpha, donc antialiasee) mais
-/// cliquable (pas de WS_EX_TRANSPARENT : les pixels opaques recoivent les clics,
-/// les pixels alpha=0 laissent passer). Creee CACHEE, affichee par la boucle run.
 unsafe fn create_pill(x: i32, y: i32, w_px: i32, h_px: i32) -> Option<HWND> {
     unsafe {
         let hmodule = GetModuleHandleW(PCWSTR::null()).ok()?;
@@ -272,14 +239,16 @@ unsafe fn create_dib(width: i32, height: i32) -> Option<Dib> {
     unsafe {
         let screen_dc = GetDC(None);
         let mem_dc = CreateCompatibleDC(Some(screen_dc));
-        let mut bmi = BITMAPINFO::default();
-        bmi.bmiHeader = BITMAPINFOHEADER {
-            biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height, // negatif => top-down
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0 as u32,
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let mut bits_ptr: *mut c_void = core::ptr::null_mut();
@@ -325,7 +294,6 @@ unsafe fn present(hwnd: HWND, dib: &Dib, sx: i32, sy: i32) -> bool {
     }
 }
 
-/// Remplit le DIB de transparent (pour effacer l'overlay quand il disparait).
 fn clear_dib(dib: &Dib) {
     let n = (dib.width * dib.height) as isize;
     let buf = dib.bits;
@@ -336,8 +304,6 @@ fn clear_dib(dib: &Dib) {
     }
 }
 
-/// Distance signee a un rectangle arrondi centre en (0,0) de demi-tailles
-/// (bx,by) hors rayon, rayon r. Negatif a l'interieur.
 #[inline]
 fn sd_round_rect(px: f32, py: f32, bx: f32, by: f32, r: f32) -> f32 {
     let qx = px.abs() - bx;
@@ -347,16 +313,13 @@ fn sd_round_rect(px: f32, py: f32, bx: f32, by: f32, r: f32) -> f32 {
     (mx * mx + my * my).sqrt() + qx.max(qy).min(0.0) - r
 }
 
-/// Bordure style Claude in Chrome : trait orange net (~3px, coins arrondis)
-/// colle au bord de l'ecran + glow doux qui s'estompe vers l'interieur.
-/// Ne touche que les bandes de bord. `vis` 0..1, `pulse` 0..1.
 fn draw_border(dib: &Dib, vis: f32, pulse: f32) {
     let w = dib.width;
     let h = dib.height;
-    const MARGIN: f32 = 2.0; // ecart du bord physique
-    const RADIUS: f32 = 14.0; // rayon des coins
-    const THICK: f32 = 3.0; // epaisseur du trait
-    const GLOW: f32 = 30.0; // portee du glow interieur
+    const MARGIN: f32 = 2.0;
+    const RADIUS: f32 = 14.0;
+    const THICK: f32 = 3.0;
+    const GLOW: f32 = 30.0;
     let band = ((MARGIN + RADIUS + GLOW) as i32 + 4).min(w / 2).min(h / 2);
     if band <= 0 {
         return;
@@ -370,7 +333,6 @@ fn draw_border(dib: &Dib, vis: f32, pulse: f32) {
     let buf = dib.bits;
     let put = |x: i32, y: i32| {
         let d = sd_round_rect(x as f32 + 0.5 - cx, y as f32 + 0.5 - cy, bx, by, RADIUS);
-        // Trait net (couverture antialiasee 1px) + glow interieur quadratique.
         let line = (THICK / 2.0 - d.abs() + 0.5).clamp(0.0, 1.0);
         let glow = if d < 0.0 {
             let g = (1.0 + d / GLOW).max(0.0);
@@ -384,7 +346,6 @@ fn draw_border(dib: &Dib, vis: f32, pulse: f32) {
             *buf.offset(idx) = argb_premul(ORANGE.0, ORANGE.1, ORANGE.2, a);
         }
     };
-    // Bandes haut + bas (largeur complete), puis flancs gauche/droite.
     for y in 0..band {
         for x in 0..w {
             put(x, y);
@@ -399,13 +360,9 @@ fn draw_border(dib: &Dib, vis: f32, pulse: f32) {
     }
 }
 
-/// Curseur virtuel : simple point orange a la pointe du curseur (lisere blanc
-/// pour le contraste) + onde qui s'etend a chaque appel MCP. `vis` = visibilite
-/// globale (0..1), `pulse` = 1 -> 0 apres un appel.
-/// Volontairement SANS animation permanente : le rendu n'est re-presente que
-/// quand quelque chose change (cf. boucle run), un flux continu d'appels
-/// UpdateLayeredWindow empechant l'affichage de se stabiliser sur certains
-/// environnements (PC streame type Shadow).
+// Pas d'animation permanente : un flux continu d'UpdateLayeredWindow empeche
+// l'affichage de se stabiliser sur un PC streame (Shadow). On ne re-presente
+// que sur changement d'etat (cf. boucle run).
 fn draw_cursor(dib: &Dib, pulse: f32, vis: f32) {
     let w = dib.width;
     let h = dib.height;
@@ -425,7 +382,6 @@ fn draw_cursor(dib: &Dib, pulse: f32, vis: f32) {
             let r = (fx * fx + fy * fy).sqrt();
 
             let mut px: u32 = 0;
-            // Onde du pulse (anneau orange qui s'etend et s'efface).
             if ripple_a > 0.003 {
                 let cov = (2.4 - (r - ripple_r).abs() + 0.5).clamp(0.0, 1.0) * ripple_a;
                 if cov > 0.0 {
@@ -435,7 +391,6 @@ fn draw_cursor(dib: &Dib, pulse: f32, vis: f32) {
                     );
                 }
             }
-            // Point orange.
             let disc = (disc_r - r + 0.5).clamp(0.0, 1.0);
             if disc > 0.0 {
                 px = over_premul(
@@ -443,7 +398,6 @@ fn draw_cursor(dib: &Dib, pulse: f32, vis: f32) {
                     argb_premul(ORANGE.0, ORANGE.1, ORANGE.2, (disc * vis * 255.0) as u8),
                 );
             }
-            // Lisere blanc au bord du point.
             let ring = (ring_w - (r - disc_r).abs() + 0.5).clamp(0.0, 1.0);
             if ring > 0.0 {
                 px = over_premul(px, argb_premul(255, 255, 255, (ring * vis * 230.0) as u8));
@@ -455,7 +409,6 @@ fn draw_cursor(dib: &Dib, pulse: f32, vis: f32) {
     }
 }
 
-/// Geometrie de la pill, calculee une fois au demarrage.
 struct PillLayout {
     w: i32,
     h: i32,
@@ -490,7 +443,6 @@ unsafe fn make_font(px: i32, weight: i32) -> HFONT {
     }
 }
 
-/// Calcule la geometrie de la pill en fonction de la taille de l'ecran.
 unsafe fn pill_layout(screen_w: i32, label_font: HFONT, btn_font: HFONT) -> PillLayout {
     unsafe {
         let font_px = (screen_w / 110).clamp(14, 21);
@@ -525,10 +477,6 @@ unsafe fn pill_layout(screen_w: i32, label_font: HFONT, btn_font: HFONT) -> Pill
     }
 }
 
-/// Dessine la pill : fond arrondi antialiase, point de statut, libelle, action.
-/// `alpha` = opacite globale 0..1 ; `paused`/`rem` = etat de la suspension.
-/// Sans animation permanente (meme contrainte que draw_cursor) : re-presentee
-/// uniquement quand son etat change.
 unsafe fn draw_pill(dib: &Dib, lay: &PillLayout, label_font: HFONT, btn_font: HFONT,
                     paused: bool, rem: u64, alpha: f32) {
     unsafe {
@@ -536,19 +484,16 @@ unsafe fn draw_pill(dib: &Dib, lay: &PillLayout, label_font: HFONT, btn_font: HF
         let h = dib.height;
         let buf = dib.bits;
 
-        // 1) Fond : RGB pur partout (l'alpha sera recalcule en passe 3).
         let bg = ((PILL_BG.0 as u32) << 16) | ((PILL_BG.1 as u32) << 8) | PILL_BG.2 as u32;
         for i in 0..(w * h) as isize {
             *buf.offset(i) = bg;
         }
-        // Separateur vertical (60% de la hauteur).
         let sep_top = (h as f32 * 0.22) as i32;
         let sep_col = ((PILL_SEP.0 as u32) << 16) | ((PILL_SEP.1 as u32) << 8) | PILL_SEP.2 as u32;
         for y in sep_top..(h - sep_top) {
             *buf.offset((y * w + lay.sep_x) as isize) = sep_col;
         }
 
-        // 2) Textes via GDI (ClearType sur fond opaque connu).
         SetBkMode(dib.mem_dc, TRANSPARENT);
         let draw = |font: HFONT, color: (u8, u8, u8), rc: &RECT, text: &str| {
             let old = SelectObject(dib.mem_dc, font.into());
@@ -570,8 +515,6 @@ unsafe fn draw_pill(dib: &Dib, lay: &PillLayout, label_font: HFONT, btn_font: HF
             draw(btn_font, PILL_STOP, &lay.btn, BTN_STOP);
         }
 
-        // 3) Passe alpha : couverture du rectangle arrondi (rayon = h/2) sur
-        // toute la surface, appliquee en premultipliant le RGB existant.
         let cx = w as f32 / 2.0;
         let cy = h as f32 / 2.0;
         let r = h as f32 / 2.0 - 1.0;
@@ -590,7 +533,6 @@ unsafe fn draw_pill(dib: &Dib, lay: &PillLayout, label_font: HFONT, btn_font: HF
             }
         }
 
-        // 4) Point de statut : orange quand l'IA controle, gris quand suspendu.
         let (dc, da) = if paused {
             (PILL_DOT_PAUSED, 0.9)
         } else {
@@ -645,7 +587,6 @@ unsafe fn run(action: Arc<AtomicU64>) {
             None => return,
         };
 
-        // Pill de statut : geometrie selon l'ecran principal, centree en haut.
         let screen_w = GetSystemMetrics(SM_CXSCREEN).max(vw);
         let font_px = (screen_w / 110).clamp(14, 21);
         let label_font = make_font(font_px, 500);
@@ -662,29 +603,22 @@ unsafe fn run(action: Arc<AtomicU64>) {
         let mut cursor_shown = false;
         let mut border_shown = false;
         let mut pill_visible = false;
-        // Cles d'etat : on ne re-presente une fenetre que si sa cle change.
-        // Presenter en continu (60 fps) empeche l'affichage de se stabiliser
-        // sur un PC streame (Shadow) : la composition ne suit pas le rythme.
         let mut last_cursor_key = (i32::MIN, i32::MIN, -1i32, -1i32);
         let mut last_pill_key = (false, u64::MAX, -1i32);
 
         loop {
-            // Pompe de messages (non bloquante).
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
 
-            // Detection d'un appel MCP (le compteur d'actions a change).
             let cur = action.load(Ordering::Relaxed);
             if cur != last_action {
                 last_action = cur;
                 last_pulse = Some(Instant::now());
             }
 
-            // Visibilite : l'overlay n'apparait qu'apres un appel MCP et s'efface
-            // HOLD_SECS apres le dernier (fade-in court, fade-out final).
             let (vis, pulse) = match last_pulse {
                 Some(tp) => {
                     let e = tp.elapsed().as_secs_f32();
@@ -702,9 +636,6 @@ unsafe fn run(action: Arc<AtomicU64>) {
             let rem = block_remaining_secs();
             let paused = rem > 0;
 
-            // Pill : visible quand l'IA controle (activite recente) OU pendant la
-            // suspension (compte a rebours + Reprendre). Re-presentee uniquement
-            // quand son etat change (fondu, pause, compte a rebours).
             if let (Some(pill), Some(pdib)) = (pill_hwnd, pill_dib.as_ref()) {
                 let alpha = if paused { 1.0 } else { vis };
                 let want_visible = alpha > 0.001;
@@ -728,9 +659,6 @@ unsafe fn run(action: Arc<AtomicU64>) {
                 }
             }
 
-            // Curseur virtuel : suit la souris tant que visible, efface sinon.
-            // Re-presente seulement si la souris a bouge ou si le fondu/pulse
-            // a change de maniere perceptible.
             if vis > 0.001 {
                 let mut cp = POINT::default();
                 let _ = GetCursorPos(&mut cp);
@@ -748,7 +676,6 @@ unsafe fn run(action: Arc<AtomicU64>) {
                 last_cursor_key = (i32::MIN, i32::MIN, -1, -1);
             }
 
-            // Bordure : meme regle de visibilite, redessinee si l'intensite change.
             if vis > 0.001 {
                 let key = vis * (1.0 + pulse);
                 if (key - last_border_key).abs() > 0.004 {
